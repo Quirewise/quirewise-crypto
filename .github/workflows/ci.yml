@@ -1,0 +1,124 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TYPES_REPO: https://github.com/Quirewise/quirewise-types.git
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Fetch quirewise-types
+        run: git clone --depth 1 "$TYPES_REPO" workspace/quirewise-types
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=${ matrix.cc } \
+            -DQUIREWISE_TYPES_SOURCE_DIR="$PWD/workspace/quirewise-types"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Install and consume
+        run: |
+          cmake -S workspace/quirewise-types -B types-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build types-build
+          cmake --install types-build --prefix "$PWD/install"
+          cmake --install build --prefix "$PWD/install"
+          mkdir -p consumer && cd consumer
+          cat > CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.21)
+          project(consumer C)
+          find_package(QuirewiseCrypto CONFIG REQUIRED)
+          add_executable(consumer main.c)
+          target_link_libraries(consumer PRIVATE Quirewise::Crypto)
+          EOF
+          cat > main.c <<'EOF'
+          #include "quirewise/crypto/crypto.h"
+          #include <stdio.h>
+          int main(void) {
+              printf("abi %u\n", (unsigned)qwcrypto_abi_version());
+              return 0;
+          }
+          EOF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/../install"
+          cmake --build build
+          ./build/consumer
+
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: brew install ninja
+
+      - name: Fetch quirewise-types
+        run: git clone --depth 1 "$TYPES_REPO" workspace/quirewise-types
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DQUIREWISE_TYPES_SOURCE_DIR="$PWD/workspace/quirewise-types"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch quirewise-types
+        run: git clone --depth 1 "$env:TYPES_REPO" workspace/quirewise-types
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUIREWISE_TYPES_SOURCE_DIR="$PWD/workspace/quirewise-types"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
