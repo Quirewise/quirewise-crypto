@@ -42,4 +42,4 @@ beyond `qwcrypto_secure_zero`. Do not use it for new protocols.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE).
